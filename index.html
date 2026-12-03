@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>NYX</title>
+<style>
+:root{--panel:#0d0b07;--line:#3a2f14;--txt:#f1ead8;--dim:#9a8a5c;--gold:#e0b44c;--gold2:#a8741a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#000;color:var(--txt);font-family:system-ui,-apple-system,Roboto,sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+header{display:flex;flex-direction:column;align-items:center;padding:14px 12px 6px;position:relative}
+.orb{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff1c2,var(--gold) 45%,var(--gold2));box-shadow:0 0 22px rgba(224,180,76,.6),0 0 50px rgba(168,116,26,.3);animation:idle 4s ease-in-out infinite}
+.orb.busy,.orb.listen{animation:pulse .7s ease-in-out infinite}
+@keyframes idle{50%{transform:scale(1.06)}}
+@keyframes pulse{50%{transform:scale(1.18)}}
+h1{margin:10px 0 0;font-size:34px;letter-spacing:.1em;font-weight:700;background:linear-gradient(135deg,#8a5a12,#f3d27a 50%,#b9831f);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{font-size:12px;color:var(--dim)}
+#cfg{position:absolute;right:10px;top:10px;width:38px;height:38px;font-size:16px}
+#log{flex:1;overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:10px 13px;border-radius:14px;line-height:1.45;font-size:15px;white-space:pre-wrap;word-wrap:break-word}
+.me{align-self:flex-end;background:#2a2110;border:1px solid var(--line)}
+.nyx{align-self:flex-start;background:var(--panel);border:1px solid var(--line)}
+.sys{align-self:center;color:var(--dim);font-size:12px;text-align:center}
+.bar{display:flex;gap:8px;padding:10px 12px 12px;align-items:center}
+input{flex:1;min-width:0;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:22px;padding:12px 16px;font-size:16px;outline:none}
+input:focus{border-color:var(--gold)}
+button{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:50%;width:44px;height:44px;font-size:18px;flex:none}
+button.go{background:linear-gradient(135deg,#f3d27a,var(--gold2));color:#000;border:0}
+button.on{border-color:var(--gold);box-shadow:0 0 12px var(--gold)}
+</style>
+</head>
+<body>
+<header>
+  <button id="cfg" title="Clave de API">⚙</button>
+  <div class="orb" id="orb"></div>
+  <h1>NYX</h1>
+  <div class="sub">tu asistente personal</div>
+</header>
+<div id="log"></div>
+<div class="bar">
+  <button id="mic" title="Hablar">🎤</button>
+  <input id="txt" placeholder="Háblale a NYX…" autocomplete="off">
+  <button id="spk" class="on" title="Voz">🔊</button>
+  <button id="send" class="go" title="Enviar">➤</button>
+</div>
+<script>
+// ===== PERSONALIZA A NYX AQUÍ =====
+const PERSONA = "Eres NYX, una asistente personal virtual. Tu tono es claro, amable, eficiente y directo, como una asistente profesional. Hablas en español. Respondes breve (1 a 3 frases) porque tus respuestas se leen en voz alta. No uses listas ni markdown.";
+const MODEL = "claude-haiku-5-5";
+// ===================================
+const $ = id => document.getElementById(id);
+const log = $("log"), txt = $("txt"), orb = $("orb");
+let history = [], speak = true, busy = false, key = "";
+try{ key = localStorage.getItem("nyx_key") || ""; }catch(e){}
+
+function add(cls, text){
+  const d = document.createElement("div");
+  d.className = "m " + cls; d.textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+}
+function say(text){
+  if(!speak || !window.speechSynthesis) return;
+  try{
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g,""));
+    u.lang = "es-ES";
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith("es"));
+    if(v) u.voice = v;
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
+function setKey(){
+  const k = prompt("Pega tu clave de API de Anthropic (empieza con sk-ant-). Se guarda solo en este celular.", key);
+  if(k !== null){ key = k.trim(); try{ localStorage.setItem("nyx_key", key); }catch(e){} }
+}
+async function ask(q){
+  q = q.trim(); if(busy || !q) return;
+  if(!key){ setKey(); if(!key) return; }
+  busy = true; orb.className = "orb busy";
+  add("me", q); history.push({role:"user", content:q});
+  const bubble = add("nyx", "…");
+  try{
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method:"POST",
+      headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+      body: JSON.stringify({model:MODEL, max_tokens:400, system:PERSONA, messages:history.slice(-20)})
+    });
+    const d = await r.json();
+    if(!r.ok) throw new Error((d.error && d.error.message) || r.status);
+    const t = d.content.filter(b => b.type === "text").map(b => b.text).join("");
+    bubble.textContent = t; history.push({role:"assistant", content:t}); say(t);
+  }catch(e){
+    bubble.textContent = "No pude responder: " + e.message;
+    history.pop();
+  }
+  busy = false; orb.className = "orb";
+}
+$("send").onclick = () => { const q = txt.value; txt.value = ""; ask(q); };
+txt.addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); $("send").click(); } });
+$("spk").onclick = () => { speak = !speak; $("spk").classList.toggle("on", speak); $("spk").textContent = speak ? "🔊" : "🔇"; if(!speak && window.speechSynthesis) speechSynthesis.cancel(); };
+$("cfg").onclick = setKey;
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if(!SR){ $("mic").style.display = "none"; }
+else{
+  const rec = new SR(); rec.lang = "es-ES"; rec.interimResults = true; rec.continuous = false;
+  let listening = false, final = "";
+  rec.onresult = e => { let t = ""; for(const r of e.results){ t += r[0].transcript; if(r.isFinal) final = t; } txt.value = t; };
+  rec.onstart = () => { listening = true; final = ""; $("mic").classList.add("on"); orb.className = "orb listen"; };
+  rec.onend = () => { listening = false; $("mic").classList.remove("on"); if(!busy) orb.className = "orb"; const q = final || txt.value; if(q.trim()){ txt.value = ""; ask(q); } };
+  rec.onerror = () => { listening = false; };
+  $("mic").onclick = () => { if(listening) rec.stop(); else { try{ rec.start(); }catch(e){} } };
+}
+add("nyx", "Hola, soy NYX. ¿En qué te ayudo?");
+if(!key) add("sys", "Toca ⚙ para pegar tu clave de API la primera vez.");
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
